@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:">
+<title>Logn</title>
+<style>
+@font-face{font-family:"Newsreader";src:url(fonts/newsreader.ttf) format("truetype");font-weight:300 600;font-style:normal;font-display:block}
+@font-face{font-family:"Newsreader";src:url(fonts/newsreader-italic.ttf) format("truetype");font-weight:300 600;font-style:italic;font-display:block}
+@font-face{font-family:"EB Garamond";src:url(fonts/ebgaramond.ttf) format("truetype");font-weight:400 600;font-style:normal;font-display:block}
+@font-face{font-family:"Hanken Grotesk";src:url(fonts/hankengrotesk.ttf) format("truetype");font-weight:300 449;font-display:block}
+@font-face{font-family:"Hanken Grotesk";src:url(fonts/hankengrotesk-500.ttf) format("truetype");font-weight:450 549;font-display:block}
+@font-face{font-family:"Hanken Grotesk";src:url(fonts/hankengrotesk-600.ttf) format("truetype");font-weight:550 800;font-display:block}
+@font-face{font-family:"Courier Prime";src:url(fonts/courierprime.ttf) format("truetype");font-weight:400;font-style:normal;font-display:block}
+</style>
+<style>
+/* Layout: a full-bleed procedural scene, one centred writing column, and controls (a rail on the right, a status line at the bottom) that appear with the pointer and fade while you type. Scene tokens below are rewritten by the active scene. */
+:root{
+  --ground:#e7ecef; --ink:#1f2c37; --caret:#4f7b9a; --sel:rgba(79,123,154,.2); --accent:#4a7391;
+  --glass:rgba(250,251,252,.74); --edge:rgba(30,40,50,.10); --ui:#24303a; --ui-soft:rgba(36,48,58,.62); --ui-faint:rgba(36,48,58,.12);
+  --shadow:0 24px 60px -28px rgba(18,28,38,.45); --knob:#ffffff; --grain:.07;
+  --f-write:"Newsreader","Iowan Old Style",Georgia,serif;
+  --f-mark:"Newsreader","Iowan Old Style",Georgia,serif;
+  --f-ui:"Hanken Grotesk",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --fs:21px; --lh:1.62; --measure:660px; --fade:650ms;
+  --pad-top:18vh; --pad-bottom:44vh;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 14px/1.4 var(--f-ui);overflow:hidden;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+button{font:inherit;color:inherit}
+#app{position:fixed;inset:0;overflow:hidden}
+#app.typing,#app.typing *{cursor:none}
+#app.tw{--pad-top:44vh;--pad-bottom:54vh}
+
+/* scene */
+#scene{position:absolute;inset:0;z-index:0;background:var(--ground)}
+#scene canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ghost{opacity:0}
+#grain{position:absolute;inset:0;opacity:var(--grain);mix-blend-mode:soft-light;pointer-events:none;background-size:160px 160px}
+
+/* writing surface */
+#scroller{position:absolute;inset:0;z-index:1;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#scroller::-webkit-scrollbar{width:0;height:0}
+#page{width:min(var(--measure),calc(100% - 40px));margin:0 auto;padding-block:var(--pad-top) var(--pad-bottom);transition:padding .5s ease}
+#sheet{position:relative}
+#mirror,#editor{font-family:var(--f-write);font-size:var(--fs);line-height:var(--lh);font-weight:400;letter-spacing:0;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4;-moz-tab-size:4;font-variant-ligatures:none;font-kerning:normal;text-rendering:optimizeLegibility;margin:0;padding:0;border:0;text-indent:0}
+#mirror{color:var(--ink);pointer-events:none;min-height:calc(var(--fs) * var(--lh) * 4);padding-bottom:calc(var(--fs) * var(--lh))}
+.ios #mirror{padding-inline:3px}
+#mirror .p{transition:opacity .7s ease}
+#app.dim:not(.ui-on) #mirror .p{opacity:.24}
+#app.dim:not(.ui-on) #mirror .p.cur{opacity:1}
+#mirror .f{animation:ink var(--fade) cubic-bezier(.2,.7,.3,1) both}
+@keyframes ink{0%{opacity:0;filter:blur(3px)}35%{opacity:.55}100%{opacity:1;filter:blur(0)}}
+#editor{position:absolute;inset:0;width:100%;height:100%;resize:none;overflow:hidden;background:transparent;color:transparent;-webkit-text-fill-color:transparent;caret-color:var(--caret);outline:none;-webkit-appearance:none;appearance:none;border-radius:0;box-shadow:none}
+#editor::selection{background:var(--sel);color:transparent;-webkit-text-fill-color:transparent}
+
+/* chrome that fades */
+.chrome{transition:opacity .9s ease}
+#app:not(.ui-on) .chrome{opacity:0}
+#app:not(.ui-on) .chrome,#app:not(.ui-on) .chrome *{pointer-events:none}
+#app.ui-on .chrome{transition-duration:.25s}
+#mark{position:fixed;z-index:5;top:calc(18px + env(safe-area-inset-top,0px));left:24px;display:flex;align-items:baseline;gap:12px;color:var(--ui-soft)}
+#mark b{font:italic 400 24px/1 var(--f-mark);letter-spacing:.01em;color:var(--ui)}
+#mark span{font:500 10.5px/1 var(--f-ui);letter-spacing:.16em;text-transform:uppercase}
+
+#rail{position:fixed;z-index:6;right:16px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:4px;padding:7px;border-radius:999px;background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px) saturate(1.2);backdrop-filter:blur(18px) saturate(1.2);box-shadow:var(--shadow)}
+.rb{position:relative;width:40px;height:40px;border-radius:50%;border:0;background:transparent;color:var(--ui-soft);display:grid;place-items:center;cursor:pointer;transition:background .2s,color .2s}
+.rb:hover,.rb[aria-expanded="true"]{background:var(--ui-faint);color:var(--ui)}
+.rb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.rb .lbl{position:absolute;right:calc(100% + 14px);top:50%;transform:translate(4px,-50%);white-space:nowrap;font:600 10.5px/1 var(--f-ui);letter-spacing:.14em;text-transform:uppercase;color:var(--ui);background:var(--glass);border:1px solid var(--edge);padding:8px 11px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.rb:hover .lbl,.rb:focus-visible .lbl{opacity:1;transform:translate(0,-50%)}
+.rail-sep{height:1px;background:var(--ui-faint);margin:3px 9px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#editor:focus-visible{outline:none}
+
+/* panels */
+.panel{position:fixed;z-index:7;right:82px;top:50%;width:min(360px,calc(100% - 32px));max-height:calc(100% - 48px);overflow:auto;overscroll-behavior:contain;transform:translate(12px,-50%);opacity:0;visibility:hidden;transition:opacity .22s ease,transform .22s ease,visibility 0s linear .22s;background:var(--glass);color:var(--ui);border:1px solid var(--edge);border-radius:20px;padding:20px 20px 22px;-webkit-backdrop-filter:blur(24px) saturate(1.25);backdrop-filter:blur(24px) saturate(1.25);box-shadow:var(--shadow);scrollbar-width:thin}
+.panel.open{opacity:1;visibility:visible;transform:translate(0,-50%);transition:opacity .22s ease,transform .22s ease,visibility 0s}
+.panel:focus{outline:none}
+.panel header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+.panel h2{margin:0;font:italic 400 28px/1.1 var(--f-mark);letter-spacing:-.005em;color:var(--ui);text-wrap:balance}
+.x{width:32px;height:32px;border-radius:50%;border:0;background:transparent;color:var(--ui-soft);cursor:pointer;display:grid;place-items:center;flex:none}
+.x:hover{background:var(--ui-faint);color:var(--ui)}
+.x svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.sub{font:600 10.5px/1 var(--f-ui);letter-spacing:.16em;text-transform:uppercase;color:var(--ui-soft);margin:20px 0 10px}
+.note{font-size:12.5px;color:var(--ui-soft);line-height:1.5;margin:10px 0 0}
+.lede{font-size:13px;color:var(--ui-soft);line-height:1.5;margin:4px 0 0}
+
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}
+.tile{display:flex;flex-direction:column;gap:7px;padding:0;border:0;background:none;cursor:pointer;text-align:left;min-width:0}
+.tile canvas{width:100%;aspect-ratio:16/10;border-radius:10px;display:block;box-shadow:0 0 0 1px var(--edge);background:var(--ui-faint)}
+.tile[aria-checked="true"] canvas{box-shadow:0 0 0 2px var(--accent)}
+.tile .tn{display:block;font:500 13px/1.2 var(--f-ui);color:var(--ui)}
+.tile .td{display:block;font:400 11.5px/1.25 var(--f-ui);color:var(--ui-soft);margin-top:2px}
+
+.now{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;margin-top:14px;padding:12px 12px 12px 14px;border-radius:14px;background:var(--ui-faint)}
+.now .nn{font:400 18px/1.2 var(--f-mark)}
+.now .nd{font-size:12.5px;color:var(--ui-soft);margin-top:2px}
+.bars{display:flex;gap:2px;align-items:flex-end;height:16px;width:14px}
+.bars i{flex:1;background:var(--accent);border-radius:1px;height:3px;transition:height .12s linear}
+.pill{border:1px solid var(--edge);background:var(--glass);color:var(--ui);border-radius:999px;padding:8px 13px;font:600 12px/1 var(--f-ui);letter-spacing:.02em;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+.pill:hover{background:var(--ui-faint)}
+.pill svg{width:12px;height:12px;fill:currentColor}
+
+.group{display:grid;gap:2px}
+.track{display:grid;grid-template-columns:14px 1fr;gap:10px;align-items:start;width:100%;padding:9px 10px;border:0;border-radius:11px;background:none;text-align:left;cursor:pointer}
+.track:hover{background:var(--ui-faint)}
+.track[aria-checked="true"]{background:var(--ui-faint)}
+.track .dot{width:8px;height:8px;border-radius:50%;margin-top:8px;box-shadow:inset 0 0 0 1.5px var(--ui-soft)}
+.track[aria-checked="true"] .dot{background:var(--accent);box-shadow:none}
+.track .tn{display:block;font:400 17px/1.25 var(--f-mark);color:var(--ui)}
+.track .td{display:block;font-size:12.5px;line-height:1.35;color:var(--ui-soft);margin-top:1px}
+
+.slider{display:grid;gap:9px;font-size:13.5px;margin:16px 0 4px}
+.slider .row{display:flex;justify-content:space-between;align-items:baseline}
+.slider output{font-variant-numeric:tabular-nums;color:var(--ui-soft);font-size:12.5px}
+input[type=range]{width:100%;margin:0;accent-color:var(--accent);height:22px;background:transparent}
+
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13.5px;padding:8px 0;cursor:pointer}
+.switch small{display:block;font-size:12px;color:var(--ui-soft);margin-top:2px}
+.switch input{-webkit-appearance:none;appearance:none;width:36px;height:21px;border-radius:999px;background:var(--ui-faint);position:relative;flex:none;cursor:pointer;transition:background .2s;margin:0;box-shadow:inset 0 0 0 1px var(--edge)}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:var(--ui-soft);transition:transform .2s,background .2s}
+.switch input:checked{background:var(--accent)}
+.switch input:checked::after{transform:translateX(15px);background:var(--knob)}
+
+.btn{font:600 12.5px/1 var(--f-ui);letter-spacing:.02em;padding:11px 15px;border-radius:999px;border:1px solid var(--edge);background:var(--ui-faint);color:var(--ui);cursor:pointer}
+.btn:hover{border-color:var(--ui-soft)}
+.btn.solid{background:var(--accent);color:var(--knob);border-color:transparent}
+.btn.small{padding:7px 11px;font-size:12px}
+.btn[disabled]{opacity:.5;cursor:default}
+.row-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+
+.opts{display:grid;gap:2px;margin-top:12px}
+.fonts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.font{border:1px solid var(--edge);background:transparent;border-radius:12px;padding:12px 12px 10px;text-align:left;cursor:pointer;min-width:0}
+.font:hover{background:var(--ui-faint)}
+.font[aria-checked="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.font .aa{font-size:26px;line-height:1;color:var(--ui)}
+.font .fn{display:block;font:500 11.5px/1.2 var(--f-ui);color:var(--ui-soft);margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.field{display:flex;align-items:center;gap:10px;margin-top:4px}
+.field input{width:110px;font:500 15px/1 var(--f-ui);font-variant-numeric:tabular-nums;color:var(--ui);background:var(--ui-faint);border:1px solid var(--edge);border-radius:10px;padding:10px 12px}
+.field span{font-size:13px;color:var(--ui-soft)}
+
+.drafts{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:2px}
+.draft{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;border-radius:11px}
+.draft:hover,.draft.cur{background:var(--ui-faint)}
+.draft .open{border:0;background:none;text-align:left;cursor:pointer;padding:10px 4px 10px 12px;min-width:0}
+.draft .dn{display:block;font:400 17px/1.25 var(--f-mark);color:var(--ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.draft .dm{display:block;font-size:12px;color:var(--ui-soft);margin-top:2px;font-variant-numeric:tabular-nums}
+.draft .del{width:32px;height:32px;border:0;border-radius:50%;background:none;color:var(--ui-soft);cursor:pointer;display:grid;place-items:center;margin-right:6px;opacity:.0;transition:opacity .15s}
+.draft:hover .del,.draft .del:focus-visible,.draft.cur .del{opacity:1}
+.draft .del:hover{background:var(--ui-faint);color:var(--ui)}
+.draft .del svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.confirm{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 10px 10px 12px;font-size:12.5px;color:var(--ui-soft)}
+
+.formats{display:grid;gap:8px;margin-top:14px}
+.fmt{display:grid;grid-template-columns:52px 1fr;align-items:center;gap:12px;border:1px solid var(--edge);background:transparent;border-radius:13px;padding:11px 12px;text-align:left;cursor:pointer}
+.fmt:hover{background:var(--ui-faint)}
+.fmt .ext{font:600 12px/1 var(--f-ui);letter-spacing:.06em;color:var(--accent);background:var(--ui-faint);border-radius:8px;padding:9px 0;text-align:center}
+.fmt .fx1{display:block;font-size:14px;color:var(--ui)}
+.fmt .fx2{display:block;font-size:12px;color:var(--ui-soft);margin-top:2px}
+
+#foot{position:fixed;z-index:5;left:0;right:0;bottom:0;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 24px calc(14px + env(safe-area-inset-bottom,0px));font:500 12.5px/1 var(--f-ui);color:var(--ui-soft);font-variant-numeric:tabular-nums;letter-spacing:.02em;pointer-events:none}
+#foot>*{pointer-events:auto}
+#foot .stats{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+#foot .sep{opacity:.5}
+.linkbtn{border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:4px 2px;text-decoration:underline;text-decoration-color:var(--ui-faint);text-underline-offset:4px}
+.linkbtn:hover{color:var(--ui);text-decoration-color:var(--ui-soft)}
+#foot .playing{display:flex;align-items:center;gap:10px}
+.iconbtn{width:30px;height:30px;border-radius:50%;border:1px solid var(--edge);background:var(--glass);color:var(--ui);cursor:pointer;display:grid;place-items:center}
+.iconbtn svg{width:11px;height:11px;fill:currentColor}
+#goalLine{position:fixed;z-index:4;left:0;bottom:0;height:2px;width:0;background:var(--accent);opacity:.5;transition:width .6s ease,opacity .6s,box-shadow .6s;pointer-events:none}
+#goalLine.done{opacity:.95;box-shadow:0 0 14px var(--accent)}
+
+#hint{position:fixed;z-index:5;left:50%;bottom:calc(66px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);font:500 12.5px/1 var(--f-ui);letter-spacing:.03em;color:var(--ui);background:var(--glass);border:1px solid var(--edge);padding:11px 16px;border-radius:999px;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:var(--shadow);white-space:nowrap;transition:opacity .8s ease;pointer-events:none}
+#hint.gone{opacity:0}
+#toast{position:fixed;z-index:9;top:calc(18px + env(safe-area-inset-top,0px));left:50%;transform:translate(-50%,-6px);opacity:0;pointer-events:none;font:500 13px/1.35 var(--f-ui);color:var(--ui);background:var(--glass);border:1px solid var(--edge);padding:11px 16px;border-radius:14px;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center;transition:opacity .25s,transform .25s}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#menuBtn{display:none;position:fixed;z-index:8;top:calc(12px + env(safe-area-inset-top,0px));right:12px;width:42px;height:42px;border-radius:50%;border:1px solid var(--edge);background:var(--glass);color:var(--ui-soft);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);cursor:pointer}
+#menuBtn svg{width:18px;height:18px;fill:currentColor}
+@media (pointer:coarse){#menuBtn{display:grid;place-items:center}#app:not(.ui-on) #menuBtn{opacity:.55}}
+
+@media (max-width:700px){
+  #rail{top:auto;right:auto;left:50%;bottom:calc(10px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);flex-direction:row;padding:5px;gap:2px}
+  .rb{width:38px;height:38px}
+  .rb .lbl{display:none}
+  .rail-sep{width:1px;height:auto;margin:8px 3px}
+  .panel{left:8px;right:8px;width:auto;top:auto;bottom:calc(64px + env(safe-area-inset-bottom,0px));max-height:min(64vh,calc(100% - 140px));transform:translateY(12px);border-radius:18px}
+  .panel.open{transform:none}
+  #foot{bottom:calc(52px + env(safe-area-inset-bottom,0px));padding:10px 16px;font-size:11.5px}
+  #foot .playing{display:none}
+  #mark{left:16px}
+  #page{width:calc(100% - 32px)}
+  #hint{bottom:calc(104px + env(safe-area-inset-bottom,0px))}
+}
+@media (prefers-reduced-motion:reduce){
+  .chrome,.panel,#page,#mirror .p{transition:none}
+  #mirror .f{animation:none}
+}
+
+/* desktop */
+#titlebar{position:fixed;z-index:3;top:0;left:0;right:0;height:30px;-webkit-app-region:drag;display:none}
+.mac #titlebar{display:block}
+.mac #mark{left:88px;top:9px}
+.mac #mark b{font-size:20px}
+#rail,.panel,#foot,#mark button,#toast{-webkit-app-region:no-drag}
+.folder{display:flex;flex-direction:column;gap:10px;margin-top:18px;padding:14px;border-radius:14px;background:var(--ui-faint)}
+.folder .fp{font:500 12.5px/1.4 var(--f-ui);color:var(--ui);word-break:break-all}
+.folder .fl{font:600 10.5px/1 var(--f-ui);letter-spacing:.16em;text-transform:uppercase;color:var(--ui-soft)}
+.folder .row-actions{margin-top:0}
+.draft .dm .unsaved{color:var(--accent)}
+#saveState.err{color:#c4553a}
+</style>
+</head>
+<body>
+<div id="app" class="ui-on">
+  <div id="titlebar" aria-hidden="true"></div>
+  <div id="scene" aria-hidden="true">
+    <canvas id="bgBase"></canvas>
+    <canvas id="bgLow"></canvas>
+    <canvas id="bgFx"></canvas>
+    <canvas id="ghost" hidden></canvas>
+    <div id="grain"></div>
+  </div>
+
+  <main id="scroller">
+    <div id="page">
+      <div id="sheet">
+        <div id="mirror" aria-hidden="true"></div>
+        <textarea id="editor" aria-label="Your writing" spellcheck="false" autocapitalize="sentences" autocomplete="off" autocorrect="on"></textarea>
+      </div>
+    </div>
+  </main>
+
+  <div id="mark" class="chrome"><b>logn</b><span id="saveState">Saved</span></div>
+
+  <nav id="rail" class="chrome" aria-label="Controls">
+    <button class="rb" data-panel="scene" aria-expanded="false" aria-controls="panel-scene"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18.5l5.5-7 4 5 2.5-3 6 5"/><circle cx="16.5" cy="7" r="2.1"/></svg><span class="lbl">Scene</span><span class="sr">Scene</span></button>
+    <button class="rb" data-panel="sound" aria-expanded="false" aria-controls="panel-sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h2.2l2-5 3 10 3-13.5 3 12 2-3.5H21"/></svg><span class="lbl">Sound</span><span class="sr">Sound</span></button>
+    <button class="rb" data-panel="keys" aria-expanded="false" aria-controls="panel-keys"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.6"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14.2h8"/></svg><span class="lbl">Keys</span><span class="sr">Keys</span></button>
+    <button class="rb" data-panel="page" aria-expanded="false" aria-controls="panel-page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18.5L8.5 6 13 18.5M5.6 14.4h5.8"/><path d="M15.5 12.2c.6-1.2 4.5-1.6 4.5 1.3v5M20 15.6c-1.3-.6-5-.5-5 1.4 0 1.9 3.7 2.1 5 .1"/></svg><span class="lbl">Page</span><span class="sr">Page</span></button>
+    <button class="rb" data-panel="drafts" aria-expanded="false" aria-controls="panel-drafts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 3.5h7.5l3.5 3.5v11a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 7 18V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M4.5 7.5V20a1.5 1.5 0 0 0 1.5 1.5h10M10.5 10h5.5M10.5 13.5h5.5"/></svg><span class="lbl">Drafts</span><span class="sr">Drafts</span></button>
+    <button class="rb" data-panel="save" aria-expanded="false" aria-controls="panel-save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></svg><span class="lbl">Save a copy</span><span class="sr">Save a copy</span></button>
+    <span class="rail-sep" aria-hidden="true"></span>
+    <button class="rb" id="fsBtn" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="lbl">Full screen</span><span class="sr">Full screen</span></button>
+  </nav>
+
+  <section class="panel" id="panel-scene" role="dialog" aria-labelledby="h-scene" tabindex="-1">
+    <header><h2 id="h-scene">Scene</h2><button class="x" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <p class="lede">What sits behind the page. Still scenes stay put; moving ones drift slowly.</p>
+    <div class="sub">Still</div>
+    <div class="tiles" id="tilesStill" role="radiogroup" aria-label="Still scenes"></div>
+    <div class="sub">Moving</div>
+    <div class="tiles" id="tilesMoving" role="radiogroup" aria-label="Moving scenes"></div>
+    <div class="sub">Yours</div>
+    <div class="tiles" id="tilesCustom" role="radiogroup" aria-label="Your image"></div>
+    <div class="row-actions"><button class="btn" id="pickImage">Choose an image…</button><input type="file" id="imageFile" accept="image/*" hidden></div>
+    <div class="sub">Motion</div>
+    <label class="switch"><span>Ambient motion<small>Falling snow, drifting fog, aurora and colour</small></span><input type="checkbox" id="optMotion"></label>
+  </section>
+
+  <section class="panel" id="panel-sound" role="dialog" aria-labelledby="h-sound" tabindex="-1">
+    <header><h2 id="h-sound">Sound</h2><button class="x" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <p class="lede">Every piece is composed live as it plays, so it never loops. Headphones help.</p>
+    <div class="now"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><div style="min-width:0"><div class="nn" id="nowName">Still Water</div><div class="nd" id="nowDesc">Felt piano drifting in D major</div></div><button class="pill" id="playToggle"></button></div>
+    <label class="slider" for="volMusic"><span class="row"><span>Music volume</span><output id="volMusicOut">55</output></span><input type="range" id="volMusic" min="0" max="1" step="0.01"></label>
+    <div id="trackList"></div>
+    <div class="sub">Your own audio</div>
+    <div class="group" id="fileTrack"></div>
+    <div class="row-actions"><button class="btn" id="pickAudio">Load an audio file…</button><input type="file" id="audioFile" accept="audio/*" hidden></div>
+    <p class="note">Logn keeps its own copy of the file on this computer and loops it.</p>
+  </section>
+
+  <section class="panel" id="panel-keys" role="dialog" aria-labelledby="h-keys" tabindex="-1">
+    <header><h2 id="h-keys">Keys</h2><button class="x" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <p class="lede">How your typing sounds. Pick one to hear a short sample.</p>
+    <div class="opts" id="keyOpts" role="radiogroup" aria-label="Key sounds"></div>
+    <label class="slider" for="volKeys"><span class="row"><span>Key volume</span><output id="volKeysOut">60</output></span><input type="range" id="volKeys" min="0" max="1" step="0.01"></label>
+  </section>
+
+  <section class="panel" id="panel-page" role="dialog" aria-labelledby="h-page" tabindex="-1">
+    <header><h2 id="h-page">Page</h2><button class="x" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <div class="sub">Typeface</div>
+    <div class="fonts" id="fontOpts" role="radiogroup" aria-label="Typeface"></div>
+    <label class="slider" for="optSize"><span class="row"><span>Text size</span><output id="optSizeOut">21 px</output></span><input type="range" id="optSize" min="15" max="32" step="1"></label>
+    <label class="slider" for="optWidth"><span class="row"><span>Line length</span><output id="optWidthOut">660 px</output></span><input type="range" id="optWidth" min="420" max="960" step="10"></label>
+    <div class="sub">While typing</div>
+    <label class="switch"><span>Letters fade in<small>Each character settles in like ink</small></span><input type="checkbox" id="optFade"></label>
+    <label class="switch"><span>Typewriter scroll<small>Keeps the line you're on at the centre</small></span><input type="checkbox" id="optTw"></label>
+    <label class="switch"><span>Focus dimming<small>Fades every paragraph but the current one</small></span><input type="checkbox" id="optDim"></label>
+    <label class="switch"><span>Spell check<small>Underlines words your browser doesn't know</small></span><input type="checkbox" id="optSpell"></label>
+    <div class="sub">Word goal for this draft</div>
+    <div class="field"><input type="number" id="goalInput" min="0" step="50" inputmode="numeric" placeholder="750" aria-label="Word goal"><span>words</span></div>
+    <p class="note">A thin line along the bottom edge fills as you write. Leave empty for no goal.</p>
+  </section>
+
+  <section class="panel" id="panel-drafts" role="dialog" aria-labelledby="h-drafts" tabindex="-1">
+    <header><h2 id="h-drafts">Drafts</h2><button class="x" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <div class="row-actions"><button class="btn solid" id="newDraft">New draft</button></div>
+    <ul class="drafts" id="draftList"></ul>
+    <div class="folder">
+      <span class="fl">Saved as text files in</span>
+      <span class="fp" id="folderPath">~/Documents/Logn</span>
+      <div class="row-actions"><button class="btn small" id="showFolder">Show folder</button><button class="btn small" id="changeFolder">Change folder…</button></div>
+    </div>
+    <p class="note">Each draft is a plain .txt file named after its first line. Deleting a draft moves the file to the Trash.</p>
+  </section>
+
+  <section class="panel" id="panel-save" role="dialog" aria-labelledby="h-save" tabindex="-1">
+    <header><h2 id="h-save">Save a copy</h2><button class="x" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <p class="lede" id="saveWhat">This draft.</p>
+    <p class="note" style="margin-top:6px">Your draft is already saved as you type. This writes an extra copy wherever you choose.</p>
+    <div class="formats">
+      <button class="fmt" data-fmt="txt"><span class="ext">.txt</span><span><span class="fx1">Plain text</span><span class="fx2">Opens anywhere</span></span></button>
+      <button class="fmt" data-fmt="md"><span class="ext">.md</span><span><span class="fx1">Markdown</span><span class="fx2">First line becomes the title</span></span></button>
+      <button class="fmt" data-fmt="pdf"><span class="ext">.pdf</span><span><span class="fx1">PDF</span><span class="fx2" id="pdfDesc">A4 pages set in your typeface</span></span></button>
+    </div>
+    <div class="row-actions"><button class="btn" id="copyText">Copy text</button></div>
+    <p class="note" id="saveNote"></p>
+  </section>
+
+  <footer id="foot" class="chrome">
+    <div class="stats"><span id="stWords">0 words</span><span class="sep">·</span><span id="stTime">0 min</span><span class="sep">·</span><span id="stSession">+0 this session</span><span class="sep">·</span><button class="linkbtn" id="goalBtn">Set a goal</button></div>
+    <div class="playing"><span id="footTrack">Still Water</span><button class="iconbtn" id="footPlay" aria-label="Pause music"></button></div>
+  </footer>
+  <div id="goalLine" aria-hidden="true"></div>
+  <div id="hint">Sound begins with your first keystroke</div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <button id="menuBtn" aria-label="Show controls"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+</div>
+<script src="vendor/jspdf.umd.min.js" defer></script>
+<script src="engine.js"></script>
+<script src="scenes.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
